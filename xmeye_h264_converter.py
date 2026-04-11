@@ -298,7 +298,15 @@ def parse_xmeye_stream(file_xmeye, use_annexb=True, start_ofs=None, end_ofs=None
     return fps, stats
 
 # ---------------------------------------------------------------------------
-def parse_and_convert_file(file, container=None, v_codec=None, a_codec=None, start_ofs=None, end_ofs=None, use_annexb = None):
+def parse_and_convert_file(
+        file, 
+        container=None, 
+        v_codec=None, 
+        a_codec=None, 
+        start_ofs=None, 
+        end_ofs=None, 
+        use_annexb = None
+):
     base_path_file = ".".join(str(file).split('.')[:-1])
 
     container = DEFAULT_CONTAINER if container is None else container
@@ -325,7 +333,10 @@ def parse_and_convert_file(file, container=None, v_codec=None, a_codec=None, sta
         out = ffmpeg.output(video, audio, out_file, vcodec=v_codec, acodec=a_codec)
         try:
             ffmpeg.run(out, overwrite_output=True, quiet=True)
-            res += f" -> {container}(v:{v_codec},a:{a_codec}), S: {os.path.getsize(out_file) / 1024 / 1024:.2f} MB"
+            res += (
+                f" -> {container}(v:{v_codec},a:{a_codec}), "
+                f"S: {os.path.getsize(out_file) / 1024 / 1024:.2f} MB"
+            )
             convert_result = True
         except ffmpeg.Error as e:
             res = e.stderr.decode() if e.stderr else "FFmpeg error"
