@@ -247,7 +247,7 @@ Processing pipeline:
 ## 📁 Project structure
 
 ```
-xmeye-utils/
+xmeye-dvr-utilities/
 │
 ├── xmeye_h264_converter.py
 ├── README.md
@@ -261,7 +261,7 @@ xmeye-utils/
 Planned utilities:
 
 - Network tools for Xmeye devices
-- Home assistant integrationr
+- Home assistant integration
 
 ---
 
@@ -275,4 +275,4 @@ master@denisvictorov.com
 
 ## 📄 License
 
-MIT License
+[MIT License](https://github.com/polesse/xmeye-dvr-utilities/blob/main/LICENSE)
