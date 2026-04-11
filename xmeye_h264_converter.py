@@ -305,7 +305,7 @@ def parse_and_convert_file(
         a_codec=None, 
         start_ofs=None, 
         end_ofs=None, 
-        use_annexb = None
+        use_annexb=None
 ):
     base_path_file = ".".join(str(file).split('.')[:-1])
 
