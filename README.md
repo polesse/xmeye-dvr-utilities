@@ -18,8 +18,10 @@ Convert raw Xmeye `.h264` streams into standard containers using FFmpeg.
 
 - Parse proprietary Xmeye stream format
 - Extract:
-  - H.264 video
+  - H.264 video (AVC)
+  - H.265 video (HEVC)
   - G.711 A-law audio (8 kHz mono)
+- The script correctly parses both formats and passes the video stream to FFmpeg without re-encoding (by default).
 - Convert into common containers:
   - mp4, mkv, avi, mov, ts, m4v
 - Select video/audio codecs
