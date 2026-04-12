@@ -2,7 +2,7 @@
 
 Low-level utilities for working with Xmeye DVR video streams.
 
-This project focuses on parsing proprietary Xmeye `.h264` streams and converting them into standard multimedia formats.
+This project provides tools for parsing proprietary Xmeye `H.264`/`H.265` streams, including `PCM A-law audio`, and converting them into standard multimedia formats.
 
 ---
 
@@ -10,7 +10,7 @@ This project focuses on parsing proprietary Xmeye `.h264` streams and converting
 
 ### `xmeye_h264_converter.py`
 
-Convert raw Xmeye `.h264` streams into standard containers using FFmpeg.
+Convert raw Xmeye `H.264`/`H.265` streams (with audio) into standard containers using FFmpeg.
 
 ---
 
@@ -48,172 +48,95 @@ ffmpeg -version
 
 ## 🚀 Usage
 
-```bash
-xmeye_h264_converter.py [options] <file|mask|list>
-```
+`converter.py [options] <file|mask|list>`
 
----
+### Default behavior
 
-## 🔄 Default behavior
+`converter.py`
 
-If no input is provided:
-
-```bash
-xmeye_h264_converter.py
-```
-
-→ All `.h264` files in current directory will be processed  
-→ Output container: default (usually `mp4`)
+→ converts all `.h264` files in the current directory  
+→ output format: default container (usually `mp4`)
 
 ---
 
 ## 🔧 Options
-
-### Help
-
-```bash
--h, --help, -?
 ```
+-h, --help, -?         Show help message
 
-Show help message and exit.
+-c CONTAINER           Output container format  
+                       Default: mp4  
+                       Recommended: avi, m4v, mkv, mov, mp4, ts  
 
+-v V_CODEC             Video codec  
+                       Default: copy  
+                       Recommended: av1, copy, libx264, libx265, mjpeg, mpeg4, prores, vp9  
+
+-a A_CODEC             Audio codec  
+                       Default: aac  
+                       Recommended: aac, ac3, alac, copy, flac, mp2, mp3, opus, pcm_alaw, pcm_s16le  
+
+-va {annexb,avcc}      Force video format handling  
+                       Default: depends on container  
+
+-r START:END           Time range in seconds (Python-style)  
+                       Examples: 10:100, :50, -30:  
+                       WARNING: slicing is aligned to keyframes  
+```
 ---
 
-### Container
-
-```bash
--c <CONTAINER>
-```
-
-Output container format.
-
-Default:
-```
-mp4
-```
-
-Recommended:
-```
-avi, m4v, mkv, mov, mp4, ts
-```
-
----
-
-### Video codec
-
-```bash
--v <V_CODEC>
-```
-
-Default:
-```
-copy
-```
-
-Recommended:
-```
-copy, libx264, libx265, mjpeg, mpeg4, prores, vp9, av1
-```
-
----
-
-### Audio codec
-
-```bash
--a <A_CODEC>
-```
-
-Default:
-```
-aac
-```
-
-Recommended:
-```
-aac, ac3, copy, mp3, opus, flac, pcm_alaw, pcm_s16le, alac
-```
-
----
-
-### Video format mode
-
-```bash
--va <annexb|avcc>
-```
-
-Force video bitstream format:
-
-- `annexb` → start codes (`00 00 00 01`)
-- `avcc`   → length-prefixed NAL units
-
-Default:
-- Determined by selected container
-
----
-
-### Time slicing
-
-```bash
--r <START:END>
-```
-
-Python-style slicing in seconds.
-
-Examples:
-
-```
-10:100     → from 10s to 100s
-:50        → from start to 50s
--30:       → last 30 seconds
-10:        → from 10s to end
-```
-
-Notes:
-
-- Supports float values
-- Negative values are relative to end
-- Cutting is aligned to **keyframes**
-
----
-
-## 📁 Input formats
+## 📂 Input
 
 Supports:
 
-- Single file
-- Multiple files
-- Wildcards (depends on shell)
+Single file:
+`converter.py video.h264`
 
-Examples:
+Multiple files:
+`converter.py file1.h264 file2.h264`
 
-```bash
-xmeye_h264_converter.py video.h264
-xmeye_h264_converter.py *.h264
-xmeye_h264_converter.py cam1.h264 cam2.h264
-```
+Mask:
+`converter.py "*.h264"`
 
----
-
-## ⚠️ Important notes
-
-### Keyframes
-
-- Data before the first keyframe is ignored
-- Slicing always starts from nearest keyframe
+All .h264 files (default behavior):
+`converter.py`
 
 ---
 
-### Accuracy
+## ⏱ Time Slicing
 
-- Time slicing is approximate (keyframe-based)
-- FPS is estimated using timestamp frames (median)
+Python-like slicing semantics:
+
+`converter.py -r 10:100`   → from 10s to 100s  
+`converter.py -r :50`      → from start to 50s  
+`converter.py -r -30:`     → last 30 seconds  
+
+Details:
+
+- Supports float values
+- Negative values are relative to the end
+- Always aligned to keyframes
 
 ---
 
-### Audio
+## 🧠 Implementation Details
 
-- Assumed format: **G.711 A-law (8 kHz mono)**
-- No auto-detection yet
+- Two-pass streaming parser:
+  - Pass 1: indexing + FPS estimation
+  - Pass 2: selective extraction
+- Ignores data before first keyframe
+- Uses timestamp frames for timing reconstruction
+- Median FPS estimation for stability
+- Handles AnnexB and AVCC
+- Mux streams via **FFmpeg** into final container
+
+---
+
+## ⚠️ Limitations
+
+- Requires valid Xmeye stream structure
+- Cutting is approximate (keyframe-based)
+- Audio is assumed G.711 A-law (8 kHz, mono)
+- Some container/codec combinations may not be supported by FFmpeg
 
 ---
 
@@ -222,27 +145,6 @@ xmeye_h264_converter.py cam1.h264 cam2.h264
 - Uses memory-mapped file (`mmap`)
 - Does NOT load full file into RAM
 - Suitable for large DVR files
-
----
-
-## 🧠 Implementation overview
-
-Processing pipeline:
-
-1. **Pass 1**
-   - Parse stream structure
-   - Build frame index
-   - Detect timestamps
-   - Estimate FPS
-
-2. **Pass 2**
-   - Apply slicing
-   - Align to keyframes
-   - Extract selected frames
-   - Write temp video/audio
-
-3. **FFmpeg**
-   - Mux streams into final container
 
 ---
 
