@@ -23,7 +23,7 @@ except ImportError:
     import ffmpeg
 
 # ---------------------------------------------------------------------------
-VERSION = "1.0.1"
+VERSION = "1.0.2"
 AUTHOR = "Denis Victorov <master@denisvictorov.com>"
 URL = "www.denisvictorov.com"
 
@@ -43,9 +43,22 @@ use_annexb = {
         None: None
     }
 
+FFMPEG_LOG_LEVELS = {
+    "quiet",
+    "panic", 
+    "fatal", 
+    "error", 
+    "warning", 
+    "info", 
+    "verbose", 
+    "debug", 
+    "trace"
+}
+
 DEFAULT_CONTAINER = next(iter(DEFAULT_CONTAINER_PARAMS))
 DEFAULT_V_CODEC = "copy"
 DEFAULT_A_CODEC = "aac"
+DEFAULT_FFMPEG_LOG_LEVEL = "error"
 
 tmp_video_ext = "._h264"
 tmp_audio_ext = "._alaw"
@@ -305,17 +318,21 @@ def parse_and_convert_file(
         a_codec=None, 
         start_ofs=None, 
         end_ofs=None, 
-        use_annexb=None
+        start_ofs_f=None,
+        end_ofs_f=None,
+        use_annexb=None,
+        loglevel=None
 ):
     base_path_file = ".".join(str(file).split('.')[:-1])
 
     container = DEFAULT_CONTAINER if container is None else container
+    v_codec = DEFAULT_V_CODEC if v_codec is None else v_codec
+    a_codec = DEFAULT_A_CODEC if a_codec is None else a_codec
+    loglevel = DEFAULT_FFMPEG_LOG_LEVEL if loglevel is None else loglevel
+
     if container in DEFAULT_CONTAINER_PARAMS:
         if use_annexb is None:
             use_annexb = DEFAULT_CONTAINER_PARAMS[container]["avcc_annex"]
-
-    v_codec = DEFAULT_V_CODEC if v_codec is None else v_codec
-    a_codec = DEFAULT_A_CODEC if a_codec is None else a_codec
 
     fps, res = parse_xmeye_stream(
         file,
@@ -325,21 +342,45 @@ def parse_and_convert_file(
     )
 
     convert_result = False
+
     if fps:
-        video = ffmpeg.input(f"{base_path_file}{tmp_video_ext}", r=f"{fps:.03f}")
+        out_kwargs = {}
+
+        if start_ofs_f is not None and end_ofs_f is not None:
+            if (end_ofs_f - start_ofs_f) <= 0:
+                raise ValueError("Invalid range: end must be greater than start")
+
+        if start_ofs_f is not None:
+            out_kwargs["ss"] = float(start_ofs_f)
+
+        if end_ofs_f is not None:
+            out_kwargs["to"] = float(end_ofs_f)
+
+        video = ffmpeg.input(f"{base_path_file}{tmp_video_ext}", r=fps)
         audio = ffmpeg.input(f"{base_path_file}{tmp_audio_ext}", f="alaw", ar=8000, ac=1)
 
         out_file = f"{base_path_file}.{container}"
-        out = ffmpeg.output(video, audio, out_file, vcodec=v_codec, acodec=a_codec)
+
+        out = (
+            ffmpeg
+            .output(video, audio, out_file, vcodec=v_codec, acodec=a_codec, **out_kwargs)
+            .global_args("-hide_banner", "-loglevel", loglevel)
+        )
+
         try:
-            ffmpeg.run(out, overwrite_output=True, quiet=True)
+            ffmpeg.run(out, overwrite_output=True)
+
             res += (
                 f" -> {container}(v:{v_codec},a:{a_codec}), "
                 f"S: {os.path.getsize(out_file) / 1024 / 1024:.2f} MB"
             )
+
             convert_result = True
+
         except ffmpeg.Error as e:
-            res = e.stderr.decode() if e.stderr else "FFmpeg error"
+            # res = e.stderr.decode(errors="ignore") if e.stderr else str(e)
+            res = e.stderr.decode() if e.stderr else str(e)
+            res = res.splitlines()[-1] if res else "FFmpeg error"
 
     for ext in tmp_extensions:
         path = base_path_file + ext
@@ -467,7 +508,31 @@ def build_parser():
         help=(
             "Time range in seconds (Python-style slicing). "
             "Examples: 10:100, :50, -30:\n"
-            "WARNING: slicing is aligned to keyframes"
+            "WARNING: Slicing is aligned to keyframes"
+        ),
+    )
+
+    parser.add_argument(
+        "-fr",
+        dest="range_fine",
+        default=None,
+        metavar="START:END",
+        help=(
+            "Fine time range in seconds. "
+            "Examples: 12.5:33.3, 10:, :10\n"
+            "WARNING: Requires a recode video. Slicing correctly works only when you select correct video codec"
+        ),
+    )
+
+    parser.add_argument(
+        "-l",
+        choices=FFMPEG_LOG_LEVELS,
+        dest="loglevel",
+        default=DEFAULT_FFMPEG_LOG_LEVEL,
+        metavar="LOGLEVEL",
+        help=(
+            f"FFmpeg log level. Default: {DEFAULT_FFMPEG_LOG_LEVEL}\n"
+            f"Possible values: {{{",".join(FFMPEG_LOG_LEVELS)}}}"
         ),
     )
 
@@ -494,6 +559,11 @@ if __name__ == '__main__':
     else:
         start_ofs = end_ofs = None
 
+    if args.range_fine and ':' in args.range_fine:
+        start_ofs_f, end_ofs_f = parse_range(args.range_fine)
+    else:
+        start_ofs_f = end_ofs_f = None
+
     inputs = args.inputs
 
     if not inputs:
@@ -516,7 +586,10 @@ if __name__ == '__main__':
             a_codec=args.a_codec,
             start_ofs=start_ofs,
             end_ofs=end_ofs,
-            use_annexb=use_annexb[args.va]
+            start_ofs_f=start_ofs_f,
+            end_ofs_f=end_ofs_f,
+            use_annexb=use_annexb[args.va],
+            loglevel=args.loglevel
         )
 
         if not ok:
