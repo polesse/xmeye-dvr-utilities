@@ -19,11 +19,11 @@ if shutil.which("ffmpeg") is None:
 try:
     import ffmpeg
 except ImportError:
-    run([executable, "-m", "pip", "install", "--upgrade", "ffmpeg-python"], check=True)
+    run([executable, "-m", "pip", "install", "ffmpeg-python"], check=True)
     import ffmpeg
 
 # ---------------------------------------------------------------------------
-VERSION = "1.0.2"
+VERSION = "1.0.3"
 AUTHOR = "Denis Victorov <master@denisvictorov.com>"
 URL = "www.denisvictorov.com"
 
@@ -32,7 +32,7 @@ DEFAULT_CONTAINER_PARAMS = {
     "mp4": {"avcc_annex": False,},
     "m4v": {"avcc_annex": False,},
     "mov": {"avcc_annex": False,},
-    "avi": {"avcc_annex": True,}, # a-codec is a 'copy' support
+    "avi": {"avcc_annex": True,}, # avi only container support audio codec as a 'copy'
     "mkv": {"avcc_annex": True,},
     "ts" : {"avcc_annex": True},
 }
@@ -60,9 +60,11 @@ DEFAULT_V_CODEC = "copy"
 DEFAULT_A_CODEC = "aac"
 DEFAULT_FFMPEG_LOG_LEVEL = "error"
 
-tmp_video_ext = "._h264"
+tmp_video_ext = "._h26x"
 tmp_audio_ext = "._alaw"
 tmp_extensions = [tmp_video_ext, tmp_audio_ext]
+
+AUDIO_SPS = 8000
 
 # ---------------------------------------------------------------------------
 def u32(b): return unpack("<I", b)[0]
@@ -104,8 +106,13 @@ def parse_xmeye_stream(file_xmeye, use_annexb=True, start_ofs=None, end_ofs=None
     ts_start = None
     fps_samples = []
 
-    v_count_total = 0
-    a_count_total = 0
+    i_count = 0
+    p_count = 0
+    a_count = 0
+
+    t_count_skip = 0
+    p_count_skip = 0
+    a_count_skip = 0
 
     while pos < len(data) - 4:
         idx = data.find(marker, pos)
@@ -133,6 +140,8 @@ def parse_xmeye_stream(file_xmeye, use_annexb=True, start_ofs=None, end_ofs=None
 
                     ts_start = ts
                     frame_count_since_ts = 0
+                else:
+                    t_count_skip += 1
 
                 pos = idx + 24
 
@@ -164,7 +173,7 @@ def parse_xmeye_stream(file_xmeye, use_annexb=True, start_ofs=None, end_ofs=None
                     "len": payload_len,
                     "ts": current_ts,
                 })
-                v_count_total += 1
+                i_count += 1
 
                 frame_count_since_ts += 1
                 pos = idx + 16 + payload_len
@@ -185,8 +194,10 @@ def parse_xmeye_stream(file_xmeye, use_annexb=True, start_ofs=None, end_ofs=None
                         "len": payload_len,
                         "ts": current_ts,
                     })
-                    v_count_total += 1
+                    p_count += 1
                     frame_count_since_ts += 1
+                else:
+                    p_count_skip += 1
 
                 pos = idx + 8 + payload_len
 
@@ -206,7 +217,9 @@ def parse_xmeye_stream(file_xmeye, use_annexb=True, start_ofs=None, end_ofs=None
                         "len": payload_len,
                         "ts": current_ts,
                     })
-                    a_count_total += 1
+                    a_count += 1
+                else:
+                    a_count_skip += payload_len
 
                 pos = idx + 8 + payload_len
 
@@ -259,7 +272,8 @@ def parse_xmeye_stream(file_xmeye, use_annexb=True, start_ofs=None, end_ofs=None
     tmp_video = open(file_path + tmp_video_ext, "wb")
     tmp_audio = open(file_path + tmp_audio_ext, "wb")
 
-    v_count_wr = 0
+    p_count_wr = 0
+    i_count_wr = 0
     a_count_wr = 0
 
     ts_start_by_key = frames[start_idx]["ts"]
@@ -275,12 +289,13 @@ def parse_xmeye_stream(file_xmeye, use_annexb=True, start_ofs=None, end_ofs=None
             if f["type"] == "I":
                 start = idx + 16 if use_annexb else idx + 12
                 end = idx + 16 + f["len"]
+                i_count_wr += 1
             else:
                 start = idx + 8 if use_annexb else idx + 4
                 end = idx + 8 + f["len"]
+                p_count_wr += 1
 
             tmp_video.write(data[start:end])
-            v_count_wr += 1
 
         elif f["type"] == "A":
             start = idx + 8
@@ -301,12 +316,16 @@ def parse_xmeye_stream(file_xmeye, use_annexb=True, start_ofs=None, end_ofs=None
     else:
         ofs_text = f""
 
+    fmt_div  = lambda wr, total: f"/{total}" if total != wr else ""
+    fmt_skip = lambda skip, fmt="": (f"-{format(skip, fmt)}" if skip not in (0, None) else "")
+
     stats = (f"FPS:{fps:.1f}, "
-        f"AF:{a_count_wr}, "
-        f"VF:{v_count_wr}, "
-        f"TF:{len(fps_samples)}, "
-        f"T(s):{ofs_text}{total_duration:.1f}, "
-        f"S:{file_size / 1024 / 1024:.2f} MB in {file_xmeye}"
+        f"AF:{a_count_wr}{fmt_div(a_count_wr, a_count)}, "
+        f"IF:{i_count_wr}{fmt_div(i_count_wr, i_count)}, "
+        f"PF:{p_count_wr}{fmt_div(p_count_wr, p_count)}{fmt_skip(p_count_skip)}, "
+        f"TF:{len(fps_samples)}{fmt_skip(t_count_skip)}, "
+        f"T(s):{ofs_text}{total_duration:.1f}{fmt_skip(a_count_skip / AUDIO_SPS, '.1f')}"
+        # f", t_skip:{t_count_skip}, p_skip:{p_count_skip}, a_skip:{a_count_skip}"
     )
     return fps, stats
 
@@ -357,7 +376,7 @@ def parse_and_convert_file(
             out_kwargs["to"] = float(end_ofs_f)
 
         video = ffmpeg.input(f"{base_path_file}{tmp_video_ext}", r=fps)
-        audio = ffmpeg.input(f"{base_path_file}{tmp_audio_ext}", f="alaw", ar=8000, ac=1)
+        audio = ffmpeg.input(f"{base_path_file}{tmp_audio_ext}", f="alaw", ar=AUDIO_SPS, ac=1)
 
         out_file = f"{base_path_file}.{container}"
 
@@ -370,9 +389,11 @@ def parse_and_convert_file(
         try:
             ffmpeg.run(out, overwrite_output=True)
 
-            res += (
-                f" -> {container}(v:{v_codec},a:{a_codec}), "
-                f"S: {os.path.getsize(out_file) / 1024 / 1024:.2f} MB"
+            in_mb = os.path.getsize(file) / 1024 / 1024
+            out_mb = os.path.getsize(out_file) / 1024 / 1024
+            res = (
+                f"File: {file} ({in_mb:.2f} MB) -> {container}(v:{v_codec},a:{a_codec}) ({out_mb:.2f} MB)\n"
+                f" {res}"
             )
 
             convert_result = True
@@ -434,10 +455,10 @@ def build_parser():
         formatter_class=argparse.RawTextHelpFormatter,
         usage=(
             f"{Path(argv[0]).name} [options] <file|mask|list>\n\n"
-            f"Default action: convert all .h264 files in current directory into .{DEFAULT_CONTAINER}\n"
+            f"Default action: convert all .h264 and .h265 files in current directory into .{DEFAULT_CONTAINER}\n"
         ),
         epilog=(
-            f"Xmeye h264 video converter v{VERSION}\n"
+            f"Xmeye h26x video converter v{VERSION}\n"
             f"Author: {AUTHOR}\n"
             f"{URL}\n"
         ),
@@ -540,7 +561,7 @@ def build_parser():
         "inputs",
         nargs="*",
         metavar="file|mask|list",
-        help="Input files, list, or mask pattern (*.h264)",
+        help="Input files, list, or mask pattern (Example: *.h264, *.h265 or *.h26?)",
     )
 
     return parser
@@ -567,7 +588,7 @@ if __name__ == '__main__':
     inputs = args.inputs
 
     if not inputs:
-        files = [f for f in Path(".").glob("*.h264") if f.is_file()]
+        files = [f for p in ("*.h264", "*.h265") for f in Path(".").glob(p) if f.is_file()]
     else:
         inputs = ["*" if i == "*.*" else i for i in inputs]
         files = expand_inputs(inputs)
